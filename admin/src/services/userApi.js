@@ -34,6 +34,19 @@ export const getUserAdmin = async (id) => {
 };
 
 /**
+ * Lấy dữ liệu thống kê người dùng tổng hợp (tab "Thống kê").
+ * Backend: GET /api/admin/users/stats
+ * @param {{ granularity?: 'day'|'month'|'year', from?: string, to?: string }} params
+ */
+export const fetchUserStats = async ({ granularity = 'day', from, to } = {}) => {
+  const params = { granularity };
+  if (from) params.from = from;
+  if (to) params.to = to;
+  const { data } = await api.get('/admin/users/stats', { params });
+  return data;
+};
+
+/**
  * Xoá người dùng (không tự xoá chính mình — backend đã chặn).
  * Backend: DELETE /api/admin/users/:id
  * @param {string} id

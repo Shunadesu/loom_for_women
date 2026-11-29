@@ -7,7 +7,13 @@ import Favorite from '../models/Favorite.js';
 import Order from '../models/Order.js';
 import CourseComment from '../models/CourseComment.js';
 import PointTransaction from '../models/PointTransaction.js';
-import { getUserPoints, computeTierFromPoints } from '../utils/points.js';
+import { getUserPoints, computeTierFromPoints, TIERS } from '../utils/points.js';
+import {
+  GRANULARITIES,
+  fillPeriods,
+  normalizeGranularity,
+  resolveRange,
+} from '../utils/periods.js';
 import mongoose from 'mongoose';
 
 const toOid = (id) =>
@@ -243,6 +249,291 @@ export const listUsersSummary = async (req, res) => {
     });
   } catch (err) {
     res.status(500).json({ error: 'Lấy danh sách users (summary) thất bại.' });
+  }
+};
+
+/**
+ * Thống kê người dùng tổng hợp cho tab "Thống kê" ở trang Quản lý Người dùng.
+ *
+ * Một lần gọi trả về toàn bộ dữ liệu cho KPI + các biểu đồ:
+ *   - KPI          : tổng/đang hoạt động/đã khoá, đăng ký & đăng nhập trong kỳ, điểm
+ *   - Biểu đồ kỳ  : đăng ký mới, đăng nhập theo kỳ
+ *   - Nhân khẩu học: giới tính, nhóm tuổi, khu vực
+ *   - Điểm         : phân bổ cấp (tier), nguồn điểm, top người dùng
+ *   - Học tập      : phân bổ số khóa đang học / đã hoàn thành
+ *
+ * Query: ?granularity=day|month|year (mặc định day), tuỳ chọn &from=&to=
+ */
+export const getUserStats = async (req, res) => {
+  try {
+    const granularity = normalizeGranularity(req.query.granularity);
+    const conf = GRANULARITIES[granularity];
+    const { from, to, periods } = resolveRange(
+      granularity,
+      req.query.from,
+      req.query.to
+    );
+    const range = { $gte: from, $lte: to };
+
+    // ─── Các aggregate chạy song song (1 lần round-trip) ───
+    const [
+      userPointsRaw,
+      usersTotals,
+      registrationsRaw,
+      loginsRaw,
+      genderAgg,
+      ageAgg,
+      locationAgg,
+      pointTypeAgg,
+      learningAgg,
+    ] = await Promise.all([
+      // Điểm của từng user.
+      // $unwind + preserveNullAndEmptyArrays: user chưa có giao dịch điểm vẫn
+      // xuất hiện với points = 0 (tương đương $lookup rồi $sum) → không N+1.
+      User.aggregate([
+        {
+          $lookup: {
+            from: 'pointtransactions',
+            localField: '_id',
+            foreignField: 'userId',
+            as: 'tx',
+          },
+        },
+        { $unwind: { path: '$tx', preserveNullAndEmptyArrays: true } },
+        {
+          $group: {
+            _id: '$_id',
+            points: { $sum: { $ifNull: ['$tx.delta', 0] } },
+            name: { $first: '$name' },
+            phone: { $first: '$phone' },
+            avatar: { $first: '$avatar' },
+            role: { $first: '$role' },
+            isActive: { $first: '$isActive' },
+            lastLoginAt: { $first: '$lastLoginAt' },
+            createdAt: { $first: '$createdAt' },
+          },
+        },
+      ]),
+
+      // Tổng quan + đăng ký/đăng nhập trong kỳ + tuổi trung bình
+      User.aggregate([
+        {
+          $facet: {
+            counts: [
+              {
+                $group: {
+                  _id: null,
+                  total: { $sum: 1 },
+                  active: { $sum: { $cond: [{ $eq: ['$isActive', true] }, 1, 0] } },
+                  newInRange: {
+                    $sum: { $cond: [{ $and: [{ $gte: ['$createdAt', from] }, { $lte: ['$createdAt', to] }] }, 1, 0] },
+                  },
+                  loginInRange: {
+                    $sum: { $cond: [{ $and: [{ $gte: ['$lastLoginAt', from] }, { $lte: ['$lastLoginAt', to] }] }, 1, 0] },
+                  },
+                  avgAge: { $avg: '$age' },
+                },
+              },
+            ],
+          },
+        },
+      ]),
+
+      // Đăng ký mới theo kỳ
+      User.aggregate([
+        { $match: { createdAt: range } },
+        {
+          $group: {
+            _id: { $dateToString: { format: conf.format, date: '$createdAt' } },
+            count: { $sum: 1 },
+          },
+        },
+        { $project: { _id: 0, period: '$_id', count: 1 } },
+      ]),
+
+      // Đăng nhập theo kỳ (theo mốc đăng nhập gần nhất)
+      User.aggregate([
+        { $match: { lastLoginAt: range } },
+        {
+          $group: {
+            _id: { $dateToString: { format: conf.format, date: '$lastLoginAt' } },
+            count: { $sum: 1 },
+          },
+        },
+        { $project: { _id: 0, period: '$_id', count: 1 } },
+      ]),
+
+      // Phân bổ giới tính
+      User.aggregate([
+        {
+          $group: {
+            _id: { $ifNull: ['$gender', ''] },
+            count: { $sum: 1 },
+          },
+        },
+        { $project: { _id: 0, gender: '$_id', count: 1 } },
+        { $sort: { count: -1 } },
+      ]),
+
+      // Phân bổ nhóm tuổi
+      User.aggregate([
+        {
+          $group: {
+            _id: {
+              $switch: {
+                branches: [
+                  { case: { $eq: [{ $ifNull: ['$age', null] }, null] }, then: 'unknown' },
+                  { case: { $lt: ['$age', 18] }, then: 'under18' },
+                  { case: { $lt: ['$age', 25] }, then: '18-24' },
+                  { case: { $lt: ['$age', 35] }, then: '25-34' },
+                  { case: { $lt: ['$age', 45] }, then: '35-44' },
+                  { case: { $lt: ['$age', 55] }, then: '45-54' },
+                  { case: { $gte: ['$age', 55] }, then: '55+' },
+                ],
+                default: 'unknown',
+              },
+            },
+            count: { $sum: 1 },
+          },
+        },
+        { $project: { _id: 0, group: '$_id', count: 1 } },
+      ]),
+
+      // Top khu vực (bỏ qua khu vực rỗng)
+      User.aggregate([
+        { $match: { location: { $nin: ['', null] } } },
+        { $group: { _id: '$location', count: { $sum: 1 } } },
+        { $project: { _id: 0, location: '$_id', count: 1 } },
+        { $sort: { count: -1 } },
+        { $limit: 10 },
+      ]),
+
+      // Nguồn điểm tích lũy
+      PointTransaction.aggregate([
+        {
+          $group: {
+            _id: '$type',
+            count: { $sum: 1 },
+            total: { $sum: '$delta' },
+          },
+        },
+        { $project: { _id: 0, type: '$_id', count: 1, total: 1 } },
+        { $sort: { count: -1 } },
+      ]),
+
+      // Số khóa học đang học / đã hoàn thành của từng user
+      UserProgress.aggregate([
+        {
+          $group: {
+            _id: '$userId',
+            inProgress: {
+              $sum: {
+                $cond: [
+                  { $and: [{ $gt: ['$progressPct', 0] }, { $lt: ['$progressPct', 100] }] },
+                  1,
+                  0,
+                ],
+              },
+            },
+            completed: {
+              $sum: { $cond: [{ $gte: ['$progressPct', 100] }, 1, 0] },
+            },
+          },
+        },
+      ]),
+    ]);
+
+    const countsRow = usersTotals[0]?.counts[0] || {};
+    const registrationsByPeriod = fillPeriods(periods, registrationsRaw, ['count']);
+    const loginsByPeriod = fillPeriods(periods, loginsRaw, ['count']);
+
+    // ─── Tổng quan & điểm ───
+    const userPoints = userPointsRaw.map((u) => ({
+      ...u,
+      tier: computeTierFromPoints(u.points || 0),
+    }));
+
+    const totalUsers = countsRow.total ?? userPoints.length;
+    const activeUsers = countsRow.active ?? 0;
+    const disabledUsers = totalUsers - activeUsers;
+    const totalPoints = userPoints.reduce((acc, u) => acc + (u.points || 0), 0);
+    const avgPoints = totalUsers > 0 ? totalPoints / totalUsers : 0;
+
+    // Phân bổ cấp điểm — dùng computeTierFromPoints để đồng bộ ngưỡng với
+    // bảng điểm & badge cấp ở tab "Quản lý".
+    const tierMap = new Map(TIERS.map((t) => [t.key, { ...t, count: 0 }]));
+    userPoints.forEach((u) => {
+      const entry = tierMap.get(u.tier.key);
+      if (entry) entry.count += 1;
+    });
+    const byTier = Array.from(tierMap.values()).map((t) => ({
+      key: t.key,
+      label: t.label,
+      count: t.count,
+    }));
+
+    // Top người dùng theo điểm
+    const topUsers = [...userPoints]
+      .sort((a, b) => (b.points || 0) - (a.points || 0))
+      .slice(0, 10)
+      .map((u) => ({
+        _id: u._id,
+        name: u.name || '',
+        phone: u.phone || '',
+        avatar: u.avatar || '',
+        role: u.role || 'user',
+        points: u.points || 0,
+        tier: u.tier,
+        lastLoginAt: u.lastLoginAt || null,
+      }));
+
+    // ─── Hoạt động học tập ───
+    // Bucket 0 = người dùng chưa có khóa nào đang học (hoặc chưa từng học).
+    const BUCKETS = ['0', '1', '2', '3+'];
+    const inProgressBuckets = new Map(BUCKETS.map((b) => [b, 0]));
+    const completedBuckets = new Map(BUCKETS.map((b) => [b, 0]));
+    learningAgg.forEach((row) => {
+      const bucket = (n) => (n >= 3 ? '3+' : String(n));
+      inProgressBuckets.set(bucket(row.inProgress || 0), (inProgressBuckets.get(bucket(row.inProgress || 0)) || 0) + 1);
+      completedBuckets.set(bucket(row.completed || 0), (completedBuckets.get(bucket(row.completed || 0)) || 0) + 1);
+    });
+    // Người dùng không có bản ghi UserProgress nào → bucket 0 của cả 2 nhóm.
+    const learningUsers = learningAgg.length;
+    inProgressBuckets.set('0', (inProgressBuckets.get('0') || 0) + (totalUsers - learningUsers));
+    completedBuckets.set('0', (completedBuckets.get('0') || 0) + (totalUsers - learningUsers));
+
+    const learningActivity = BUCKETS.map((b) => ({
+      bucket: b,
+      inProgress: inProgressBuckets.get(b) || 0,
+      completed: completedBuckets.get(b) || 0,
+    }));
+
+    res.json({
+      granularity,
+      range: { from: from.toISOString(), to: to.toISOString() },
+      totals: {
+        totalUsers,
+        activeUsers,
+        disabledUsers,
+        newUsersInRange: countsRow.newInRange || 0,
+        activeInRange: countsRow.loginInRange || 0,
+        avgPoints,
+        totalPoints,
+        avgAge: countsRow.avgAge ?? null,
+      },
+      registrationsByPeriod,
+      loginsByPeriod,
+      byTier,
+      byGender: genderAgg,
+      byAgeGroup: ageAgg,
+      byLocation: locationAgg,
+      byPointType: pointTypeAgg,
+      learningActivity,
+      topUsers,
+    });
+  } catch (err) {
+    console.error('getUserStats error', err);
+    res.status(500).json({ error: 'Lấy thống kê người dùng thất bại.' });
   }
 };
 

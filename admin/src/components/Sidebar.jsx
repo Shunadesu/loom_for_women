@@ -10,7 +10,6 @@ const NAV = [
   { to: '/courses', label: 'Khóa học', icon: '📚' },
   { to: '/forum-posts', label: 'Diễn đàn', icon: '💬' },
   { to: '/users', label: 'Người dùng', icon: '👥' },
-  { to: '/config', label: 'Cấu hình', icon: '⚙️', soon: true },
 ];
 
 export default function Sidebar({ collapsed = false, onToggle }) {
@@ -40,47 +39,26 @@ export default function Sidebar({ collapsed = false, onToggle }) {
           )}
         </button>
 
-        {NAV.map((item) => {
-          if (item.soon) {
-            return (
-              <div
-                key={item.to}
-                title={collapsed ? item.label : 'Sắp ra mắt'}
-                className={`flex cursor-not-allowed items-center rounded-md py-2 text-xs font-medium text-slate-300 ${
-                  collapsed ? 'justify-center px-1' : 'gap-2 px-2'
-                }`}
-              >
-                <span className="text-base leading-none">{item.icon}</span>
-                {!collapsed && <span>{item.label}</span>}
-                {!collapsed && (
-                  <span className="ml-auto rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold text-slate-400">
-                    Soon
-                  </span>
-                )}
-              </div>
-            );
-          }
-          return (
-            <NavLink
-              key={item.to}
-              to={item.to}
-              end={item.end}
-              title={collapsed ? item.label : undefined}
-              className={({ isActive }) =>
-                `flex items-center rounded-md py-2 text-xs font-medium transition-colors ${
-                  collapsed ? 'justify-center px-1' : 'gap-2 px-2'
-                } ${
-                  isActive
-                    ? 'bg-pink-50 text-[#E60067]'
-                    : 'text-slate-600 hover:bg-slate-50'
-                }`
-              }
-            >
-              <span className="text-base leading-none">{item.icon}</span>
-              {!collapsed && <span>{item.label}</span>}
-            </NavLink>
-          );
-        })}
+        {NAV.map((item) => (
+          <NavLink
+            key={item.to}
+            to={item.to}
+            end={item.end}
+            title={collapsed ? item.label : undefined}
+            className={({ isActive }) =>
+              `flex items-center rounded-md py-2 text-xs font-medium transition-colors ${
+                collapsed ? 'justify-center px-1' : 'gap-2 px-2'
+              } ${
+                isActive
+                  ? 'bg-pink-50 text-[#E60067]'
+                  : 'text-slate-600 hover:bg-slate-50'
+              }`
+            }
+          >
+            <span className="text-base leading-none">{item.icon}</span>
+            {!collapsed && <span>{item.label}</span>}
+          </NavLink>
+        ))}
       </nav>
     </aside>
   );

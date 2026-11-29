@@ -2,6 +2,7 @@ import { Router } from 'express';
 import {
   listUsers,
   listUsersSummary,
+  getUserStats,
   getUser,
   deleteUser,
   getStats,
@@ -31,6 +32,9 @@ router.use(requireAuth, requireAdmin);
 
 router.get('/users', listUsers);
 router.get('/users/summary', listUsersSummary);
+// LƯU Ý: phải đặt TRƯỚC '/users/:id' — nếu không, Express sẽ hiểu "stats"
+// là một ObjectId và route này không bao giờ được gọi.
+router.get('/users/stats', getUserStats);
 router.get('/users/:id', getUser);
 router.delete('/users/:id', deleteUser);
 
