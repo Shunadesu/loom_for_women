@@ -25,6 +25,10 @@ import {
   getVisitStats,
   listRecentVisits,
 } from '../controllers/adminVisitController.js';
+import {
+  getUserActivity,
+  getUserActivityUsers,
+} from '../controllers/adminUserActivityController.js';
 
 const router = Router();
 
@@ -35,6 +39,10 @@ router.get('/users/summary', listUsersSummary);
 // LƯU Ý: phải đặt TRƯỚC '/users/:id' — nếu không, Express sẽ hiểu "stats"
 // là một ObjectId và route này không bao giờ được gọi.
 router.get('/users/stats', getUserStats);
+// Thống kê hành trình người dùng (đăng ký / đăng nhập lại / quay lại trang học)
+// + drill-down danh sách chi tiết. CŨNG phải đặt TRƯỚC '/users/:id'.
+router.get('/users/activity', getUserActivity);
+router.get('/users/activity/users', getUserActivityUsers);
 router.get('/users/:id', getUser);
 router.delete('/users/:id', deleteUser);
 

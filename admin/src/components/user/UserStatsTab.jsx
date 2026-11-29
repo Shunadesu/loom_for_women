@@ -5,7 +5,7 @@
  * render KPI + lưới biểu đồ.
  */
 import { useEffect, useState } from 'react';
-import { fetchUserStats } from '../../services/userApi.js';
+import { fetchUserStats, fetchUserActivity } from '../../services/userApi.js';
 import { useNotification } from '../../store/notificationStore.js';
 import KPICard from '../KPICard.jsx';
 import {
@@ -19,6 +19,8 @@ import {
   LearningActivityChart,
   TopUsersTable,
 } from './UserStatsCharts.jsx';
+import { UserJourneyChart } from './UserActivityCharts.jsx';
+import UserActivityModal from './UserActivityModal.jsx';
 
 const GRANULARITY_OPTIONS = [
   { value: 'day', label: 'Theo ngày' },
@@ -35,8 +37,8 @@ const PERIOD_LABELS = {
 function StatsSkeleton() {
   return (
     <div className="space-y-3">
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-3 xl:grid-cols-6">
-        {Array.from({ length: 6 }).map((_, i) => (
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-3 xl:grid-cols-7">
+        {Array.from({ length: 7 }).map((_, i) => (
           <div
             key={i}
             className="h-24 animate-pulse rounded-xl border border-slate-200 bg-white"
@@ -59,6 +61,10 @@ export default function UserStatsTab() {
   const [granularity, setGranularity] = useState('day');
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
+  // Dữ liệu hành trình người dùng (đăng ký / đăng nhập lại / quay lại trang học)
+  const [activity, setActivity] = useState(null);
+  // Drill-down: { metric, period } — mở modal danh sách chi tiết.
+  const [detail, setDetail] = useState(null);
   const { notify } = useNotification();
 
   useEffect(() => {
@@ -83,6 +89,21 @@ export default function UserStatsTab() {
       cancelled = true;
     };
   }, [granularity, notify]);
+
+  // Gọi riêng để lỗi endpoint này không chặn phần thống kê còn lại.
+  useEffect(() => {
+    let cancelled = false;
+    fetchUserActivity({ granularity })
+      .then((res) => {
+        if (!cancelled) setActivity(res);
+      })
+      .catch(() => {
+        if (!cancelled) setActivity(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [granularity]);
 
   const totals = data?.totals || {};
   const showSkeleton = loading && !data;
@@ -119,6 +140,14 @@ export default function UserStatsTab() {
       iconType: 'eye',
       iconColor: 'teal-600',
       subtitle: 'Theo mốc đăng nhập gần nhất',
+    },
+    {
+      id: 'learningInRange',
+      label: 'Quay lại trang học trong kỳ',
+      value: (activity?.totals?.learning || 0).toLocaleString('vi-VN'),
+      iconType: 'book',
+      iconColor: 'amber-600',
+      subtitle: 'Người đã đăng nhập mở trang khóa học',
     },
     {
       id: 'avgPoints',
@@ -180,7 +209,7 @@ export default function UserStatsTab() {
       ) : (
         <div className={showStale ? 'opacity-60 transition-opacity' : ''}>
           {/* KPI */}
-          <div className="mb-3 grid grid-cols-2 gap-3 lg:grid-cols-3 xl:grid-cols-6">
+          <div className="mb-3 grid grid-cols-2 gap-3 lg:grid-cols-3 xl:grid-cols-7">
             {kpis.map((kpi) => (
               <KPICard
                 key={kpi.id}
@@ -193,10 +222,24 @@ export default function UserStatsTab() {
             ))}
           </div>
 
+          {/* Biểu đồ hành trình người dùng (3 chỉ số, click để xem chi tiết) */}
+          <div className="mb-3">
+            <UserJourneyChart
+              data={activity?.periods || []}
+              onSelect={(metric, period) => setDetail({ metric, period })}
+            />
+          </div>
+
           {/* Biểu đồ theo kỳ */}
           <div className="mb-3 grid grid-cols-1 gap-3 lg:grid-cols-2">
-            <RegistrationsAreaChart data={data?.registrationsByPeriod || []} />
-            <LoginsBarChart data={data?.loginsByPeriod || []} />
+            <RegistrationsAreaChart
+              data={data?.registrationsByPeriod || []}
+              onSelect={(metric, period) => setDetail({ metric, period })}
+            />
+            <LoginsBarChart
+              data={data?.loginsByPeriod || []}
+              onSelect={(metric, period) => setDetail({ metric, period })}
+            />
           </div>
 
           {/* Phân bổ nhân khẩu học & cấp điểm */}
@@ -217,6 +260,16 @@ export default function UserStatsTab() {
           <TopUsersTable data={data?.topUsers || []} />
         </div>
       )}
+
+      {/* Modal drill-down — danh sách chi tiết theo chỉ số + kỳ đã click.
+          `key` để remount mỗi lần đổi chỉ số/kỳ → reset tìm kiếm & phân trang. */}
+      <UserActivityModal
+        key={`${detail?.metric || 'none'}-${detail?.period || 'none'}`}
+        metric={detail?.metric}
+        period={detail?.period}
+        granularity={granularity}
+        onClose={() => setDetail(null)}
+      />
     </div>
   );
 }

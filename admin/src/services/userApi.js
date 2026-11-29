@@ -47,6 +47,45 @@ export const fetchUserStats = async ({ granularity = 'day', from, to } = {}) => 
 };
 
 /**
+ * Lấy chuỗi số người theo kỳ cho 3 chỉ số:
+ * đăng ký tài khoản / đăng nhập lần cuối / quay lại trang học.
+ * Backend: GET /api/admin/users/activity
+ * @param {{ granularity?: 'day'|'month'|'year', from?: string, to?: string }} params
+ */
+export const fetchUserActivity = async ({ granularity = 'day', from, to } = {}) => {
+  const params = { granularity };
+  if (from) params.from = from;
+  if (to) params.to = to;
+  const { data } = await api.get('/admin/users/activity', { params });
+  return data;
+};
+
+/**
+ * Lấy danh sách người dùng chi tiết cho 1 chỉ số trong 1 kỳ (drill-down).
+ * Backend: GET /api/admin/users/activity/users
+ * @param {{ metric?: 'register'|'login'|'learn', granularity?: 'day'|'month'|'year', period: string, page?: number, limit?: number, search?: string }} params
+ */
+export const fetchUserActivityUsers = async ({
+  metric = 'register',
+  granularity = 'day',
+  period,
+  page = 1,
+  limit = 20,
+  search = '',
+} = {}) => {
+  const params = { metric, granularity, period, page, limit };
+  if (search.trim()) params.search = search.trim();
+  const { data } = await api.get('/admin/users/activity/users', { params });
+  return {
+    items: data.items || [],
+    page: data.page || 1,
+    limit: data.limit || limit,
+    total: data.total || 0,
+    totalPages: data.totalPages || 1,
+  };
+};
+
+/**
  * Xoá người dùng (không tự xoá chính mình — backend đã chặn).
  * Backend: DELETE /api/admin/users/:id
  * @param {string} id

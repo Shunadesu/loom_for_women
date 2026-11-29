@@ -20,19 +20,19 @@ import {
   ResponsiveContainer,
 } from 'recharts';
 
-const TOOLTIP_STYLE = {
+export const TOOLTIP_STYLE = {
   backgroundColor: '#fff',
   border: '1px solid #cbd5e1',
   borderRadius: '12px',
   fontSize: '11px',
 };
 
-const AXIS_PROPS = {
+export const AXIS_PROPS = {
   stroke: '#64748b',
   style: { fontSize: '11px' },
 };
 
-const Card = ({ title, icon, children, className = '' }) => (
+export const Card = ({ title, icon, children, className = '' }) => (
   <div className={`rounded-xl border border-slate-200 bg-white p-3 shadow-xs ${className}`}>
     <h3 className="mb-2 flex items-center gap-2 text-[11px] font-extrabold text-slate-800">
       <span aria-hidden="true">{icon}</span>
@@ -89,13 +89,35 @@ const POINT_TYPE_META = {
   spent: { label: 'Đã tiêu điểm', color: '#EF4444' },
 };
 
-/** 1. Đăng ký mới theo kỳ (Area). */
-export function RegistrationsAreaChart({ data = [] }) {
+/**
+ * 1. Đăng ký mới theo kỳ (Area).
+ *
+ * LƯU Ý: recharts 3.x không truyền `onClick` xuống thẻ `<Area>` (chỉ `<Bar>`
+ * mới hỗ trợ). Vì vậy drill-down ở đây dùng `onClick` cấp chart, đọc
+ * `activeLabel` (giá trị trục X = kỳ) và `activeDataKey` (chỉ số).
+ *
+ * @param {{ data?: Array<object>, onSelect?: (metric: string, period: string) => void }} props
+ *   `onSelect` được gọi khi click vào biểu đồ (drill-down).
+ */
+export function RegistrationsAreaChart({ data = [], onSelect }) {
+  const handleChartClick = (state) => {
+    if (!onSelect || !state) return;
+    const period = state.activeLabel;
+    if (!period) return;
+    // Chỉ kích hoạt khi đang hover vào chính series đăng ký.
+    if (state.activeDataKey && state.activeDataKey !== 'count') return;
+    onSelect('register', period);
+  };
+
   return (
     <Card title="Đăng ký mới theo kỳ" icon="👥">
       <div className="h-52 w-full">
         <ResponsiveContainer width="100%" height="100%">
-          <AreaChart data={data} margin={{ top: 5, right: 10, left: -20, bottom: 0 }}>
+          <AreaChart
+            data={data}
+            margin={{ top: 5, right: 10, left: -20, bottom: 0 }}
+            onClick={handleChartClick}
+          >
             <defs>
               <linearGradient id="colorUserRegistrations" x1="0" y1="0" x2="0" y2="1">
                 <stop offset="5%" stopColor="#E60067" stopOpacity={0.25} />
@@ -113,6 +135,7 @@ export function RegistrationsAreaChart({ data = [] }) {
               stroke="#E60067"
               strokeWidth={2.5}
               fill="url(#colorUserRegistrations)"
+              cursor={onSelect ? 'pointer' : undefined}
             />
           </AreaChart>
         </ResponsiveContainer>
@@ -121,8 +144,21 @@ export function RegistrationsAreaChart({ data = [] }) {
   );
 }
 
-/** 2. Đăng nhập theo kỳ (Bar) — theo mốc đăng nhập gần nhất. */
-export function LoginsBarChart({ data = [] }) {
+/**
+ * 2. Đăng nhập theo kỳ (Bar) — theo mốc đăng nhập gần nhất.
+ *
+ * `<Bar>` hỗ trợ `onClick(entry)` với `entry.payload` là dòng dữ liệu gốc.
+ *
+ * @param {{ data?: Array<object>, onSelect?: (metric: string, period: string) => void }} props
+ */
+export function LoginsBarChart({ data = [], onSelect }) {
+  const handleClick = (entry) => {
+    if (!onSelect) return;
+    const period = entry?.payload?.period || entry?.period;
+    if (!period) return;
+    onSelect('login', period);
+  };
+
   return (
     <Card title="Người dùng đăng nhập trong kỳ" icon="🔑">
       <p className="mb-1 text-[10px] text-slate-400">
@@ -135,7 +171,14 @@ export function LoginsBarChart({ data = [] }) {
             <XAxis dataKey="period" {...AXIS_PROPS} />
             <YAxis allowDecimals={false} {...AXIS_PROPS} />
             <Tooltip contentStyle={TOOLTIP_STYLE} cursor={{ fill: '#f8fafc' }} />
-            <Bar dataKey="count" name="Đăng nhập" fill="#0D9488" radius={[4, 4, 0, 0]} />
+            <Bar
+              dataKey="count"
+              name="Đăng nhập"
+              fill="#0D9488"
+              radius={[4, 4, 0, 0]}
+              cursor={onSelect ? 'pointer' : undefined}
+              onClick={handleClick}
+            />
           </BarChart>
         </ResponsiveContainer>
       </div>

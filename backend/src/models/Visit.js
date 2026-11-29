@@ -88,5 +88,8 @@ visitSchema.index(
 visitSchema.index({ path: 1, visitedAt: -1 });
 visitSchema.index({ courseId: 1, visitedAt: -1 });
 visitSchema.index({ pageType: 1, visitedAt: -1 });
+// Thống kê "người quay lại trang học" (admin): lọc theo loại trang + user đã
+// đăng nhập + khoảng thời gian → index gộp giúp query nhanh hơn nhiều.
+visitSchema.index({ pageType: 1, userId: 1, visitedAt: -1 });
 
 export default mongoose.model('Visit', visitSchema);

@@ -97,6 +97,51 @@ export function parseDateInput(value, fallback) {
 }
 
 /**
+ * Chuyển 1 chuỗi kỳ (period) thành khoảng thời gian tương ứng.
+ *
+ * Dùng cho drill-down (click vào cột biểu đồ → xem danh sách chi tiết):
+ * kỳ trên biểu đồ và khoảng thời gian dùng để query phải khớp nhau.
+ *
+ * @param {'day'|'month'|'year'} granularity
+ * @param {string} period - '2026-11-29' | '2026-11' | '2026'
+ * @returns {{ from: Date, to: Date } | null} - null nếu period không hợp lệ
+ */
+export function resolvePeriodRange(granularity, period) {
+  const key = normalizeGranularity(granularity);
+  const raw = String(period || '').trim();
+
+  if (key === 'day') {
+    const m = raw.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!m) return null;
+    const [, y, mo, d] = m;
+    const from = new Date(Date.UTC(Number(y), Number(mo) - 1, Number(d)));
+    if (Number.isNaN(from.getTime())) return null;
+    return { from, to: endOfUtcDay(from) };
+  }
+
+  if (key === 'month') {
+    const m = raw.match(/^(\d{4})-(\d{2})$/);
+    if (!m) return null;
+    const [, y, mo] = m;
+    const year = Number(y);
+    const monthIndex = Number(mo) - 1;
+    if (monthIndex < 0 || monthIndex > 11) return null;
+    const from = new Date(Date.UTC(year, monthIndex, 1));
+    // Ngày 0 của tháng sau = ngày cuối tháng hiện tại.
+    const to = endOfUtcDay(new Date(Date.UTC(year, monthIndex + 1, 0)));
+    return { from, to };
+  }
+
+  const m = raw.match(/^(\d{4})$/);
+  if (!m) return null;
+  const year = Number(m[1]);
+  return {
+    from: new Date(Date.UTC(year, 0, 1)),
+    to: endOfUtcDay(new Date(Date.UTC(year, 11, 31))),
+  };
+}
+
+/**
  * Tính khoảng thời gian mặc định theo granularity.
  * Trả về { from, to, periods } — `to` là CUỐI ngày để không mất dữ liệu hôm nay.
  */
